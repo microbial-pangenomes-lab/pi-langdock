@@ -158,6 +158,27 @@ export default function (pi: ExtensionAPI) {
       //   maxTokens: 8192,
       //   compat: openaiCompat,
       // },
+      //
+      // `gpt-6-astra` is advertised by /models but cannot be used with function
+      // tools on /v1/chat/completions, so it's unusable for a tool-driven agent
+      // and is omitted. It's a catch-22 (both verified live): with tools present
+      // it *requires* `reasoning_effort: "none"` ("Function tools with
+      // reasoning_effort are not supported ... set reasoning_effort to 'none'"),
+      // but it also *rejects* "none" ("'reasoning_effort' does not support
+      // 'none' with this model. Supported values are: 'low', 'medium', 'high',
+      // and 'xhigh'"). No effort value works alongside tools; only /v1/responses
+      // would (which pi's openai-completions API doesn't use). Re-add it here if
+      // Langdock exposes it through /v1/responses or lifts the tools restriction:
+      // {
+      //   id: "gpt-6-astra",
+      //   name: "GPT-6 Astra",
+      //   reasoning: true,
+      //   input: ["text", "image"],
+      //   cost: zeroCost,
+      //   contextWindow: 272000,
+      //   maxTokens: 16384,
+      //   compat: openaiCompat,
+      // },
     ],
   });
 
