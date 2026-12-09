@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { RefreshModelsContext } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 
 // =============================================================================
@@ -266,7 +267,7 @@ export default async function (pi: ExtensionAPI) {
     // Called by pi at interactive startup, when /model opens, after
     // `/login langdock`, and on `pi update --models`, with the credential pi
     // resolved for this provider.
-    async refreshModels(context) {
+    async refreshModels(context: RefreshModelsContext) {
       if (!context.allowNetwork) return buildModels(discovered ?? fallbackCatalog());
       const cred = context.credential;
       const key = cred?.type === "api_key" ? usableKey(cred.key) : undefined;

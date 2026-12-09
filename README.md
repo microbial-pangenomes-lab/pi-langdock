@@ -10,13 +10,16 @@ Requires Pi ≥ 1.8.
 pi install https://github.com/microbial-pangenomes-lab/pi-langdock
 ```
 
-Or manually:
+Or from a local clone. Pi loads the TypeScript sources directly, so there is no build step:
 
 ```bash
 git clone https://github.com/microbial-pangenomes-lab/pi-langdock.git
-cd pi-langdock && npm install   # builds dist/ via postinstall
-pi -e ./dist/langdock.js -e ./dist/langdock-usage.js
+pi install ./pi-langdock
 ```
+
+### Development
+
+`npm install` pulls in TypeScript, `@types/node` and the Pi packages as dev dependencies for type-checking (`npm run typecheck`). Pi doesn't install them, because it provides its own packages at runtime.
 
 ## Configuration
 
