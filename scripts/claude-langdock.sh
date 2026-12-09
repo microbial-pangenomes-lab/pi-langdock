@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Launch Claude Code pointed at Langdock's Anthropic-compatible endpoint (HZI).
+# Launch Claude Code pointed at Langdock's Model Gateway (Anthropic Messages).
 # Your normal `claude` is unaffected: these variables are scoped to this
 # process only. Run plain `claude` for the real Anthropic API, this wrapper for
 # Langdock.
@@ -8,9 +8,9 @@
 set -euo pipefail
 
 # --- Defaults (overridable via flags or environment) ------------------------
-REGION="${LANGDOCK_REGION:-eu}"
-MODEL="${CLAUDE_LANGDOCK_MODEL:-claude-opus-4-8-default}"
-SMALL_MODEL="${CLAUDE_LANGDOCK_SMALL_MODEL:-claude-haiku-4-5-20251001}"
+REGION="${LANGDOCK_REGION:-eu}"   # eu (default) | us | global
+MODEL="${CLAUDE_LANGDOCK_MODEL:-claude-opus-5-5}"
+SMALL_MODEL="${CLAUDE_LANGDOCK_SMALL_MODEL:-claude-haiku-5-5}"
 KEY=""        # set by --key
 KEY_FILE=""   # set by --key-file
 DO_LIST=0
@@ -23,43 +23,46 @@ Usage:
   claude-langdock.sh [options] [-- claude args...]
 
 Options:
-  -m, --model <id|alias>        Main model      (default: claude-opus-4-8-default)
-  -s, --small-model <id|alias>  Background model (default: claude-haiku-4-5-20251001)
+  -m, --model <id|alias>        Main model      (default: claude-opus-5-5)
+  -s, --small-model <id|alias>  Background model (default: claude-haiku-5-5)
   -f, --key-file <path>         Read the API key from this file
   -k, --key <key>               API key literal (overrides --key-file / env)
-  -r, --region <eu|us>          Langdock region (default: eu)
+  -r, --region <eu|us|global>   Gateway region (default: eu)
   -l, --list-models             List models the workspace exposes, then exit
   -h, --help                    Show this help, then exit
 
 Model aliases:
-  opus  | opus48  -> claude-opus-4-8-default
-  opus46          -> claude-opus-4-6-default
-  sonnet| sonnet46-> claude-sonnet-4-6-default
-  haiku | haiku45 -> claude-haiku-4-5-20251001
+  opus   | opus55   -> claude-opus-5-5
+  sonnet | sonnet55 -> claude-sonnet-5-5
+  haiku  | haiku55  -> claude-haiku-5-5
+  opus5, opus48, opus46, sonnet5, sonnet46, haiku45 -> the matching older model
+  Any other value is passed through as a model ID (see --list-models).
 
 Key resolution order:  --key  >  --key-file  >  $LANGDOCK_API_KEY  >  $LANGDOCK_KEY_FILE
 By default the key comes from the $LANGDOCK_API_KEY environment variable.
 Anything after `--`, or any unrecognized argument, is passed through to `claude`.
 
 Examples:
-  claude-langdock.sh                          # interactive, Opus 4.8
-  claude-langdock.sh -m sonnet -p "hi"        # one-shot with Sonnet 4.6
+  claude-langdock.sh                          # interactive, Opus 5.5
+  claude-langdock.sh -m sonnet -p "hi"        # one-shot with Sonnet 5.5
   claude-langdock.sh -f ~/secrets/ld.key      # key from a custom location
   claude-langdock.sh --list-models
   claude-langdock.sh -- -c --verbose          # resume last session, verbose
 
-Caveats: extended thinking is unsupported on Opus 4.8/4.6 and Sonnet 4.6 via
-Claude Code (use Haiku 4.5 if you want thinking); Langdock has no
-/v1/messages/count_tokens endpoint, so context metering may warn.
 EOF
 }
 
 resolve_model() {
   case "$1" in
-    opus|opus48|opus-4.8|opus-4-8)        echo "claude-opus-4-8-default" ;;
-    opus46|opus-4.6|opus-4-6)             echo "claude-opus-4-6-default" ;;
-    sonnet|sonnet46|sonnet-4.6|sonnet-4-6) echo "claude-sonnet-4-6-default" ;;
-    haiku|haiku45|haiku-4.5|haiku-4-5)    echo "claude-haiku-4-5-20251001" ;;
+    opus|opus55|opus-5.5)                 echo "claude-opus-5-5" ;;
+    sonnet|sonnet55|sonnet-5.5)           echo "claude-sonnet-5-5" ;;
+    haiku|haiku55|haiku-5.5)              echo "claude-haiku-5-5" ;;
+    opus5|opus-5)                         echo "claude-opus-5" ;;
+    sonnet5|sonnet-5)                     echo "claude-sonnet-5" ;;
+    opus48|opus-4.8)                      echo "claude-opus-4-8" ;;
+    opus46|opus-4.6)                      echo "claude-opus-4-6" ;;
+    sonnet46|sonnet-4.6)                  echo "claude-sonnet-4-6" ;;
+    haiku45|haiku-4.5)                    echo "claude-haiku-4-5" ;;
     *)                                     echo "$1" ;;
   esac
 }
@@ -106,20 +109,20 @@ else
   exit 1
 fi
 
-ANTHROPIC_BASE="https://api.langdock.com/anthropic/${REGION}"
+# The Anthropic SDK appends /v1/messages itself; EU is the gateway root.
+case "$REGION" in
+  eu)       ANTHROPIC_BASE="https://gateway.langdock.com" ;;
+  us|global) ANTHROPIC_BASE="https://gateway.langdock.com/${REGION}" ;;
+  *) echo "error: unknown region '$REGION' (eu|us|global)" >&2; exit 1 ;;
+esac
 
 # --- --list-models ----------------------------------------------------------
 if [[ "$DO_LIST" -eq 1 ]]; then
-  for pair in "OpenAI-compatible|https://api.langdock.com/openai/${REGION}/v1/models" \
-              "Anthropic-compatible|${ANTHROPIC_BASE}/v1/models"; do
-    label="${pair%%|*}"; url="${pair#*|}"
-    echo "== ${label} (${REGION}) =="
-    curl -s -H "Authorization: Bearer ${KEY}" "$url" \
-      | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]+"' \
-      | sed -E 's/.*"([^"]+)"$/  \1/' \
-      || echo "  (request failed)"
-    echo
-  done
+  echo "== Claude models on the Langdock gateway (${REGION}) =="
+  curl -s -H "Authorization: Bearer ${KEY}" "${ANTHROPIC_BASE}/v1/models" \
+    | grep -oE '"id"[[:space:]]*:[[:space:]]*"claude-[^"]+"' \
+    | sed -E 's/.*"([^"]+)"$/  \1/' \
+    || echo "  (request failed)"
   exit 0
 fi
 

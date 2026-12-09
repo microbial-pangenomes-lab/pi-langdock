@@ -1,13 +1,12 @@
 {
   "name": "pi-langdock",
   "version": "1.0.0",
-  "description": "Pi extension for Langdock AI models",
+  "description": "Pi extension for the Langdock Model Gateway (all workspace models, live spend tracking)",
   "type": "module",
   "scripts": {
     "build": "tsc",
     "watch": "tsc --watch",
-    "postinstall": "npm run build",
-    "check-upstream": "npx tsx scripts/check-upstream-models.ts"
+    "postinstall": "npm run build"
   },
   "keywords": [
     "pi",
@@ -29,7 +28,7 @@
   "pi": {
     "extensions": [
       "./dist/langdock.js",
-      "./dist/ratelimit-footer.js"
+      "./dist/langdock-usage.js"
     ]
   }
 }

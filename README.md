@@ -1,161 +1,106 @@
 # Pi Langdock Extension
 
-A [Pi](https://github.com/earendil-works/pi/tree/main/packages/coding-agent) extension that provides access to AI models through [Langdock](https://langdock.com), the enterprise AI gateway.
+A [Pi](https://github.com/earendil-works/pi/tree/main/packages/coding-agent) extension that gives Pi access to every chat model in your [Langdock](https://langdock.com) workspace through the **Langdock Model Gateway** (`https://gateway.langdock.com`), and shows what you are spending.
+
+Requires Pi ≥ 1.8.
 
 ## Installation
 
-### Manual installation
+```bash
+pi install https://github.com/microbial-pangenomes-lab/pi-langdock
+```
 
-1. Clone this repository:
+Or manually:
+
 ```bash
 git clone https://github.com/microbial-pangenomes-lab/pi-langdock.git
-```
-
-2. Install dependencies and build:
-```bash
-cd pi-langdock
-npm install
-npm run build
-```
-
-3. Copy the built extensions to your Pi extensions directory:
-```bash
-cp dist/langdock.js dist/ratelimit-footer.js ~/.pi/agent/extensions/
+cd pi-langdock && npm install   # builds dist/ via postinstall
+pi -e ./dist/langdock.js -e ./dist/langdock-usage.js
 ```
 
 ## Configuration
 
-Set your Langdock API key as an environment variable:
+Enter your Langdock API key in Pi:
 
-```bash
-export LANGDOCK_API_KEY="your-api-key"
+```
+/login langdock
 ```
 
-Or add it to your shell configuration file (`.bashrc`, `.zshrc`, etc.). Both providers below share this single key.
+Pi stores it in `~/.pi/agent/auth.json`. Alternatively set `LANGDOCK_API_KEY` in the environment.
 
-## Providers
+All models live under the single `langdock` provider, so one key covers everything.
 
-This extension registers two providers, both talking to Langdock's **EU** region:
+## Models
 
-- **`langdock`** — OpenAI-compatible endpoint (`https://api.langdock.com/openai/eu/v1`) for the GPT and Llama models.
-- **`langdock-anthropic`** — Anthropic-compatible endpoint (`https://api.langdock.com/anthropic/eu/v1`) for the Claude models.
+The model list is **discovered live** from the gateway's `GET /v1/models` when Pi starts, when `/model` opens, and after `/login`. The gateway reports each model's context window, output cap, vision and tool support, and accepted reasoning efforts, so new workspace models appear without changing this extension. Image-generation and embedding models are skipped. If discovery fails (offline, no key yet), a built-in snapshot of the catalog is used.
 
-Because Langdock proxies real hosted backends (Azure OpenAI, Vertex Claude), the extension uses Pi's built-in `openai-completions` and `anthropic-messages` APIs directly — no custom streaming or tool-call handling is needed.
+At the time of writing that is ~30 chat models: Claude (Opus/Sonnet/Haiku 4.5–5.5), GPT-5.2 through GPT-6.2, Gemini 3.5/3.8/4, Mistral Large and DeepSeek V4.1. Select them as `langdock/<id>`, for example `pi --model langdock/claude-opus-5-5:high`.
 
-> The region is set via the `REGION` constant in `src/langdock.ts` (`eu` by default). Which models are actually available depends on your Langdock workspace.
+Wire format per model:
 
-## Available Models
+| Models | Pi API | Endpoint |
+|---|---|---|
+| Claude | `anthropic-messages` | `POST https://gateway.langdock.com/v1/messages` |
+| everything else | `openai-completions` | `POST https://gateway.langdock.com/v1/chat/completions` |
 
-`langdock` (OpenAI-compatible):
+Claude uses the native Messages format for adaptive thinking and prompt caching. Every other model goes through Chat Completions, which the gateway translates to each backend.
 
-- GPT-5.6 Sol
-- GPT-5.6 Terra
-- GPT-5.6 Luna
-- GPT-5.5
-- GPT-5.4
-- GPT-5.4 Mini
-- GPT-5.2
+**Thinking levels** are mapped onto the efforts each model accepts (from `allowed_reasoning_efforts`). Levels a model doesn't support are hidden, and Pi falls back to the nearest supported one. For example `off` sends `reasoning_effort: "none"` where allowed; on models without `none` (GPT-6.1/6.2) Pi uses the lowest effort they accept. `xhigh`/`max` are offered only where supported.
 
-> `langdock-llama-3.3-70b-2` is advertised by the workspace but its backend
-> currently returns HTTP 500 for every request, so it is omitted. It's left
-> commented out in `src/langdock.ts` to re-enable if Langdock fixes it upstream.
->
-> `gpt-6-astra` is also advertised but is unusable with function tools on
-> `/v1/chat/completions` (see the Implementation Notes below), so it too is
-> omitted and left commented out.
+## Spend & usage status line
 
-`langdock-anthropic` (Anthropic-compatible):
+`langdock-usage` adds a line to Pi's footer whenever a Langdock model is active:
 
-- Claude Opus 5
-- Claude Sonnet 5
-- Claude Opus 4.8
-- Claude Sonnet 4.6
-- Claude Opus 4.6
-- Claude Haiku 4.5
-
-## Rate Limit Footer
-
-The bundled `ratelimit-footer` extension shows Langdock's per-minute request and token usage (from the `x-ratelimit-*-requests` / `x-ratelimit-*-tokens` response headers) in the Pi footer whenever a Langdock model is active, alongside **cumulative session** token usage (`Σ↑input ↓output`, accumulated across turns) and context usage.
-
-> **Credit balance:** Langdock exposes no cost/credit API — there is no endpoint or response header that reports dollars spent or credit remaining (the only usage API, Usage Export, returns token counts, is historical, and needs a `USAGE_EXPORT_API` key scope). So the footer tracks **tokens consumed**, not a dollar figure; there is no way to read a key's remaining credit programmatically.
-
-### Checking for Model Updates
-
-To check which models your workspace exposes upstream and compare them against this extension:
-
-```bash
-npm run check-upstream
+```
+langdock · $0.042 session · $12.30 of $100 this month ($87.70 left) · req 3/3000/min
 ```
 
-This creates `upstream-models-report.md`. The script uses the API key from `LANGDOCK_API_KEY` or `~/.pi/agent/auth.json`, and queries both the OpenAI and Anthropic `/models` endpoints.
+- **Cost** comes from the gateway itself: every response carries its billed cost (`usage.cost`, USD, list-price estimate). The extension adds it to a session total and a month-to-date ledger (`~/.pi/agent/langdock-usage.json`, shared by all Pi sessions on the machine). It also writes it into each message's `usage.cost`, so Pi's own cost statistics show real numbers.
+- **Monthly allowance:** Langdock has **no API** that reports a key's spend limit or its month-to-date spend. The Usage Export API needs a workspace key with the `USAGE_EXPORT_API` scope, which personal keys can't have. So you tell the extension your allowance once, and it counts down locally:
+
+  | Command | Effect |
+  |---|---|
+  | `/langdock-usage` | Show session/month totals, allowance left, per-model breakdown |
+  | `/langdock-usage budget 100` | Set the monthly allowance to $100 (or `export LANGDOCK_MONTHLY_BUDGET=100`) |
+  | `/langdock-usage spent 12.30` | Sync the month total with Langdock's "Spend this month" (Settings → Account → API keys) |
+  | `/langdock-usage budget off` / `reset` | Clear the allowance / zero this month's total |
+
+  The ledger only sees Pi traffic from this machine. Use `spent` occasionally if the key is also used elsewhere. It rolls over at the start of each calendar month. If the gateway rejects a request because the spend limit is reached (`insufficient_quota`), the line turns red and Pi shows a notification.
+- **Rate limit:** requests used out of the per-minute limit, from the gateway's `x-ratelimit-limit` / `x-ratelimit-remaining` headers.
 
 ## Using with Claude Code
 
-This repo also ships `scripts/claude-langdock.sh`, a wrapper that launches
-[Claude Code](https://claude.com/claude-code) against Langdock's
-Anthropic-compatible endpoint using the Claude models above. It only sets
-environment variables for the process it spawns, so your normal `claude` (real
-Anthropic API) is unaffected — use plain `claude` for that, and this wrapper for
-Langdock.
-
-By default the API key is read from the `LANGDOCK_API_KEY` environment variable:
+`scripts/claude-langdock.sh` launches [Claude Code](https://claude.com/claude-code) against the gateway's Anthropic endpoint. It only sets environment variables for the process it spawns, so your normal `claude` is unaffected.
 
 ```bash
 export LANGDOCK_API_KEY="your-api-key"
-scripts/claude-langdock.sh                     # interactive, main model = Opus 4.8
+scripts/claude-langdock.sh                       # interactive, Opus 5.5
+scripts/claude-langdock.sh -m sonnet -p "hi"     # one-shot, Sonnet 5.5
+scripts/claude-langdock.sh --list-models         # Claude models on the gateway
+scripts/claude-langdock.sh -- -c --verbose       # args after -- go to claude
 ```
-
-Any arguments after `--`, or any flags the wrapper doesn't recognize, are passed
-straight through to `claude`:
-
-```bash
-scripts/claude-langdock.sh -m sonnet -p "explain this repo"   # one-shot, Sonnet 4.6
-scripts/claude-langdock.sh --list-models                      # list workspace models
-scripts/claude-langdock.sh -- -c --verbose                    # resume last session
-```
-
-Options:
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `-m`, `--model <id\|alias>` | Main model | `claude-opus-4-8-default` |
-| `-s`, `--small-model <id\|alias>` | Background/fast model | `claude-haiku-4-5-20251001` |
+| `-m`, `--model <id\|alias>` | Main model | `claude-opus-5-5` |
+| `-s`, `--small-model <id\|alias>` | Background/fast model | `claude-haiku-5-5` |
 | `-k`, `--key <key>` | API key literal | — |
 | `-f`, `--key-file <path>` | Read the API key from a file | — |
-| `-r`, `--region <eu\|us>` | Langdock region | `eu` |
-| `-l`, `--list-models` | List workspace models and exit | — |
-| `-h`, `--help` | Show help and exit | — |
+| `-r`, `--region <eu\|us\|global>` | Gateway region | `eu` |
+| `-l`, `--list-models` | List Claude models and exit | — |
 
-Model aliases: `opus`/`opus48`, `opus46`, `sonnet`/`sonnet46`, `haiku`/`haiku45`
-expand to the full `-default` IDs. Key resolution order is
-`--key` > `--key-file` > `$LANGDOCK_API_KEY` > `$LANGDOCK_KEY_FILE`.
+Aliases: `opus`/`sonnet`/`haiku` → the 5.5 models; `opus5`, `sonnet5`, `opus48`, `opus46`, `sonnet46`, `haiku45` → older ones. Key resolution: `--key` > `--key-file` > `$LANGDOCK_API_KEY` > `$LANGDOCK_KEY_FILE`.
 
-To run it from anywhere, symlink it onto your `PATH`:
+## Implementation notes
 
-```bash
-ln -s "$PWD/scripts/claude-langdock.sh" ~/.local/bin/claude-langdock
-```
+Verified against the live gateway (December 2026):
 
-Two caveats apply when using Claude Code (which, unlike the Pi extension, can't
-set per-model compat flags):
-
-- **Extended thinking** is unsupported on Opus 4.8/4.6 and Sonnet 4.6 (they
-  require adaptive thinking, which Claude Code can't force). Keep thinking off
-  with those models, or use Haiku 4.5 when you want thinking.
-- **`/v1/messages/count_tokens` returns 404** on Langdock, so Claude Code's
-  context metering may warn; the chat loop itself still works.
-
-## Implementation Notes
-
-A few non-obvious quirks of the Langdock API that shape this extension's configuration (all verified against the live EU endpoints):
-
-- **Region:** Only the `eu` region has models for this workspace (`us` returns an empty list, and there is no Google access). The region is the `REGION` constant in `src/langdock.ts`.
-- **Anthropic base URL omits `/v1`:** The `langdock-anthropic` base URL is `https://api.langdock.com/anthropic/eu` (no trailing `/v1`), because the Anthropic SDK appends `/v1/messages` itself. Including `/v1` yields a 404. The OpenAI base URL, by contrast, keeps its `/v1`.
-- **OpenAI `reasoning_effort` breaks tool calls (GPT-5.2–5.5):** The OpenAI-compatible endpoint returns HTTP 400 when `reasoning_effort` is sent alongside `tools` (it's fine without tools). These GPT models therefore set `compat.supportsReasoningEffort: false` so Pi never sends it; they still reason at their default effort. That endpoint also uses `max_completion_tokens` and rejects `stream_options` (`supportsUsageInStreaming: false`).
-- **GPT-5.6 (Sol/Terra/Luna) invert that quirk:** these models *default* to a non-`none` reasoning effort server-side and then reject function tools unless `reasoning_effort: "none"` is sent explicitly (`400 Function tools with reasoning_effort are not supported … set reasoning_effort to 'none'`). Because Pi always sends tools, they must send `reasoning_effort: "none"` on every request. They therefore set `compat.supportsReasoningEffort: true` and a `thinkingLevelMap` that pins every thinking level to `"none"`. The trade-off is that these models can't reason while tools are present on `/v1/chat/completions` (that would require `/v1/responses`), which is fine for a tool-driven coding agent.
-- **`gpt-6-astra` can't use tools on `/v1/chat/completions` at all (omitted):** it combines both quirks above into a catch-22 (verified live). With tools present it *requires* `reasoning_effort: "none"` (same message as GPT-5.6), but it also *rejects* `"none"` outright (`'reasoning_effort' does not support 'none' with this model. Supported values are: 'low', 'medium', 'high', and 'xhigh'`). So no `reasoning_effort` value is accepted alongside tools — only `/v1/responses` would work, which Pi's `openai-completions` API doesn't use. Since Pi always sends tools, the model is unusable here and is left commented out in `src/langdock.ts`.
-- **Newer Claude models need adaptive thinking:** Claude Opus 5, Sonnet 5, Opus 4.8, Opus 4.6, and Sonnet 4.6 reject the classic `thinking: { type: "enabled" }` block and require `compat.forceAdaptiveThinking: true`. Claude Haiku 4.5 works with classic thinking and does not set this flag.
-- **No vLLM workarounds:** Unlike the `pi-academiccloud` extension this is derived from, Langdock proxies real hosted backends (Azure OpenAI, Vertex Claude), so no custom streaming or tool-call parsing is needed — Pi's built-in `openai-completions` and `anthropic-messages` APIs are used directly.
+- **One host, all formats.** `gateway.langdock.com` serves `/v1/chat/completions`, `/v1/responses`, `/v1/messages` and `/v1/models` for every chat model, authenticated with `Authorization: Bearer <key>` (`x-api-key` also works on `/v1/messages`). The Anthropic SDK appends `/v1/messages` itself, so Claude models use base URL `https://gateway.langdock.com` without `/v1`.
+- **The old `api.langdock.com/{openai,anthropic}/eu` quirks are gone on the gateway.** Tools and `reasoning_effort` now work together on every model, including GPT-5.6 and GPT-6.x, which previously needed `reasoning_effort` pinned to `"none"` or were unusable. `stream_options.include_usage` is accepted, which is what delivers the final usage chunk with `cost`.
+- **Model IDs changed.** The gateway uses plain IDs (`claude-opus-4-8`, not `claude-opus-4-8-default`).
+- **Context window = `max_input_tokens`.** The gateway's `context_window` includes an output reserve. Pi's compaction is driven by the smaller `max_input_tokens`, so requests never exceed what the gateway accepts. Output is capped at 32k per turn. Langdock bills actual tokens, not the cap.
+- **Gemini thought signatures** arrive as OpenRouter-style `reasoning_details` and are replayed by Pi's `openai-completions` implementation, so multi-turn tool use works.
+- **Rate limits:** the gateway reports a per-minute request limit (`x-ratelimit-limit: 3000, 3000;w=60`) and the remaining count. Token buckets are no longer exposed in headers.
 
 ## License
 
